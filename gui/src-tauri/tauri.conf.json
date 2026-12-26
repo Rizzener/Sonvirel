@@ -13,13 +13,14 @@
     "windows": [
       {
         "title": "Sonvirel",
-        "width": 1040,
-        "height": 780,
+        "width": 1120,
+        "height": 760,
         "minWidth": 760,
         "minHeight": 600,
         "center": true,
         "resizable": true,
-        "theme": "Dark"
+        "decorations": false,
+        "backgroundColor": "#111315"
       }
     ],
     "security": {

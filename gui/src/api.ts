@@ -11,7 +11,8 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   try {
     return await invoke<T>(command, args);
   } catch (error) {
-    throw new Error(typeof error === "string" ? error : String(error));
+    if (error instanceof Error) throw error;
+    throw new Error(String(error));
   }
 }
 
