@@ -428,11 +428,11 @@ export default function App() {
             </select>
           </label>
           <p className="hint">
-            {native ? "В Discord / Telegram / OBS выберите Sonvirel Virtual Microphone. " :
-              devices?.outputs.find((device) => device.id === outputId)?.isCable
-                ? "В Discord / Telegram / OBS выберите CABLE Output. " : ""}
-            Системные
-            устройства по умолчанию Sonvirel не меняет.
+            {native
+              ? "После запуска выберите Sonvirel Virtual Microphone в Discord. Windows может назначить его основным входом. «Пауза захвата» сохраняет подключение, «Остановить» отключает устройство."
+              : devices?.outputs.find((device) => device.id === outputId)?.isCable
+                ? "В Discord / Telegram / OBS выберите CABLE Output."
+                : "Обработанный звук поступит на выбранное устройство воспроизведения."}
           </p>
 
           <h2>Обработка</h2>

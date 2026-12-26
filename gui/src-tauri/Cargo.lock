@@ -2994,7 +2994,6 @@ dependencies = [
  "nnnoiseless",
  "rtrb",
  "windows 0.101.0",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

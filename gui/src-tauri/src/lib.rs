@@ -185,7 +185,10 @@ fn list_devices() -> Result<DevicesDto, String> {
 }
 
 #[tauri::command]
-fn start_engine(state: State<'_, EngineState>, request: StartRequest) -> Result<StatsDto, String> {
+async fn start_engine(
+    state: State<'_, EngineState>,
+    request: StartRequest,
+) -> Result<StatsDto, String> {
     let _com = ComGuard::init_mta().map_err(describe)?;
     let input = endpoint::resolve(Flow::Capture, &request.input).map_err(describe)?;
     let output = Output::resolve(&request.output, request.force).map_err(describe)?;

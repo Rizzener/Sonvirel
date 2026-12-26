@@ -1,15 +1,13 @@
-//! Feed WaveRT from the DSP worker. One queue, no WASAPI render client.
+//! Feed the USB microphone from the DSP worker. One queue, no WASAPI render client.
 use super::{Control, Level, Mode, Ordering, QueueController, Stats, StreamingResampler};
 use crate::audio::virtual_mic::{BATCH, Connection};
 use anyhow::{Result, ensure};
-use std::time::{Duration, Instant};
 
 pub(super) struct NativeOutput {
     connection: Connection,
     resampler: StreamingResampler,
     queue: QueueController,
     idle: bool,
-    heartbeat: Instant,
     underruns: u32,
     dropped: u32,
 }
@@ -18,31 +16,30 @@ impl NativeOutput {
     pub fn new(target_ms: f32, mode: Mode) -> Result<Self> {
         ensure!(
             target_ms <= 70.0,
-            "Для SonvirelMic выберите очередь 5..70 мс"
+            "Для Sonvirel Virtual Microphone выберите очередь 5..70 мс"
         );
         Ok(Self {
             connection: Connection::acquire()?,
             resampler: StreamingResampler::new(1.0),
-            // The WaveRT timer consumes audio in approximately 1 ms increments.
+            // USB frames span 1 ms. The transport compensates for batched reads.
             queue: QueueController::new(target_ms, 1.0, mode),
             idle: true,
-            heartbeat: Instant::now(),
             underruns: 0,
             dropped: 0,
         })
     }
 
     pub fn maintain(&mut self, reset: bool, idle: bool, stats: &Stats) -> Result<()> {
-        if reset || (idle && (!self.idle || self.heartbeat.elapsed() >= Duration::from_millis(250)))
-        {
+        if reset || (idle && !self.idle) {
             self.connection.flush()?;
-            self.heartbeat = Instant::now();
             self.resampler.reset();
             self.queue.reset_clock();
             stats.queue_ms.store(0, Ordering::Relaxed);
             stats.ratio_ppm.store(0, Ordering::Relaxed);
             stats.publish_output(Level::default().finish(0));
             stats.flushes.fetch_add(1, Ordering::Relaxed);
+        } else if idle {
+            self.connection.check()?;
         }
         self.idle = idle;
         Ok(())
@@ -81,10 +78,10 @@ impl NativeOutput {
             }
             stats
                 .queue_ms
-                .store((status.queued as f32 / 48.0).to_bits(), Ordering::Relaxed);
+                .store((status.fill as f32 / 48.0).to_bits(), Ordering::Relaxed);
             if status.primed != 0 {
                 let ratio = self.queue.next_ratio(
-                    status.queued as usize,
+                    status.fill as usize,
                     target,
                     1.0,
                     self.resampler.ratio(),

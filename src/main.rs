@@ -389,7 +389,10 @@ fn doctor() -> Result<()> {
     }
 
     match virtual_mic::probe() {
-        Ok(()) => println!("[OK] {} доступен", virtual_mic::NAME),
+        Ok(()) => println!(
+            "[OK] Контроллер USB/IP готов. Выход при обработке — {}.",
+            virtual_mic::NAME
+        ),
         Err(error) => println!("[!] {error:#}"),
     }
 
@@ -487,7 +490,10 @@ fn run_live(input: LiveOptions) -> Result<()> {
             .unwrap_or_default()
     );
     match &output_device {
-        Output::VirtualMic => println!("В Discord/Telegram/OBS выберите «{}».", virtual_mic::NAME),
+        Output::VirtualMic => println!(
+            "В Discord/Telegram/OBS выберите «{}». Windows может временно назначить его основным входом.",
+            virtual_mic::NAME
+        ),
         Output::Wasapi(d) if endpoint::is_virtual_cable_output(&d.name) => {
             println!("В Discord/Telegram/OBS выберите CABLE Output.")
         }
