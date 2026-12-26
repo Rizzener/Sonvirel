@@ -10,6 +10,7 @@ export type Devices = {
   inputs: Device[];
   outputs: Device[];
   virtualMicError: string | null;
+  usbipMissing: boolean;
   defaultInput: string | null;
 };
 

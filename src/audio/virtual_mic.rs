@@ -32,9 +32,15 @@ pub fn is_microphone(name: &str) -> bool {
     name.to_ascii_lowercase().contains("sonvirel")
 }
 
+pub fn client_path() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("ProgramFiles").context("ProgramFiles")?)
+            .join(r"USBip\usbip.exe"),
+    )
+}
+
 fn client() -> Result<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("ProgramFiles").context("ProgramFiles")?)
-        .join(r"USBip\usbip.exe");
+    let path = client_path()?;
     ensure!(
         path.is_file(),
         "Установите бесплатный USB/IP для Windows (usbip-win2 x64) в стандартную папку и обновите список устройств."

@@ -16,6 +16,8 @@ use sonvirel::dsp::{BANDS, Mode, Parameters, Preset, Voice};
 use sonvirel::pipeline::{Engine, EngineSnapshot, EventKind, Output, RunConfig};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+mod usbip;
+
 #[derive(Default)]
 struct EngineState {
     engine: Mutex<Option<Engine>>,
@@ -37,6 +39,7 @@ struct DevicesDto {
     inputs: Vec<DeviceDto>,
     outputs: Vec<DeviceDto>,
     virtual_mic_error: Option<String>,
+    usbip_missing: bool,
     default_input: Option<String>,
 }
 
@@ -180,6 +183,7 @@ fn list_devices() -> Result<DevicesDto, String> {
             .map(|device| to_dto(device, false))
             .collect(),
         virtual_mic_error: virtual_mic::probe().err().map(describe),
+        usbip_missing: usbip::missing(),
         default_input,
     })
 }
@@ -407,6 +411,7 @@ pub fn run() {
         .manage(EngineState::default())
         .invoke_handler(tauri::generate_handler![
             list_devices,
+            usbip::install_usbip,
             start_engine,
             stop_engine,
             voice_panel,

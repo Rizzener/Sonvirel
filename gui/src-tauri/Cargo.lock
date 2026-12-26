@@ -3003,9 +3003,12 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+ "sha2",
  "sonvirel",
  "tauri",
  "tauri-build",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
