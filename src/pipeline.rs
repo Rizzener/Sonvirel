@@ -20,7 +20,50 @@ use crate::audio::wave::{ChannelMode, INTERNAL_RATE, Level, dbfs};
 use crate::dsp::{Mode, Parameters, Processor, Voice};
 use crate::resample::{CaptureRateAdapter, StreamingResampler};
 
+use crate::audio::{
+    endpoint::{self, Flow},
+    virtual_mic,
+};
+
 mod latency;
+mod native;
+
+#[derive(Clone, Debug)]
+pub enum Output {
+    VirtualMic,
+    Wasapi(DeviceInfo),
+}
+
+impl Output {
+    pub fn resolve(selector: &str, force: bool) -> Result<Self> {
+        let selector = selector.trim();
+        if selector.eq_ignore_ascii_case(virtual_mic::SELECTOR)
+            || selector.eq_ignore_ascii_case(virtual_mic::NAME)
+        {
+            return Ok(Self::VirtualMic);
+        }
+        let device = endpoint::resolve(Flow::Render, selector)?;
+        if !force && !endpoint::is_virtual_cable_output(&device.name) {
+            bail!(
+                "Вывод на «{}» может вызвать обратную связь. Выберите Sonvirel Virtual Microphone или явно разрешите небезопасный маршрут.",
+                device.name
+            )
+        }
+        Ok(Self::Wasapi(device))
+    }
+
+    pub fn display(&self) -> String {
+        match self {
+            Self::VirtualMic => virtual_mic::NAME.to_string(),
+            Self::Wasapi(device) => device.display(),
+        }
+    }
+}
+
+enum Sink {
+    VirtualMic(Box<native::NativeOutput>),
+    Wasapi(Producer<f32>),
+}
 use latency::QueueController;
 
 const RING_CAPACITY: usize = 32_768;
@@ -42,7 +85,7 @@ pub struct Event {
 #[derive(Clone, Debug)]
 pub struct RunConfig {
     pub input: DeviceInfo,
-    pub output: DeviceInfo,
+    pub output: Output,
     pub mode: Mode,
     pub params: Parameters,
     pub channel_mode: ChannelMode,
@@ -526,7 +569,7 @@ struct ProcessingThreadArgs {
     events: Sender<Event>,
     wake: Arc<SharedEvent>,
     consumer: Consumer<f32>,
-    producer: Producer<f32>,
+    sink: Sink,
 }
 
 #[derive(Clone)]
@@ -570,7 +613,7 @@ impl ProcHistogram {
     }
 }
 
-fn processing_thread(args: ProcessingThreadArgs) {
+fn processing_thread(args: ProcessingThreadArgs) -> Result<()> {
     let ProcessingThreadArgs {
         mut processor,
         control,
@@ -578,7 +621,7 @@ fn processing_thread(args: ProcessingThreadArgs) {
         events,
         wake,
         mut consumer,
-        mut producer,
+        mut sink,
     } = args;
     let _mmcss = MmcssTask::enable("Audio");
 
@@ -593,7 +636,24 @@ fn processing_thread(args: ProcessingThreadArgs) {
         let _ = wake.wait(100);
 
         let epoch = control.flush_epoch();
-        if epoch != last_epoch {
+        let changed = epoch != last_epoch;
+        if let Sink::VirtualMic(output) = &mut sink {
+            let reset = control.take_flush_request() || changed;
+            let idle = control.is_muted()
+                || control.is_capture_paused()
+                || !stats.capture_online.load(Ordering::Acquire);
+            output.maintain(reset, idle, &stats)?;
+            if idle || reset {
+                drain_ring(&mut consumer);
+                if reset || !was_muted {
+                    processor.reset();
+                }
+                was_muted = idle;
+                last_epoch = epoch;
+                continue;
+            }
+        }
+        if changed {
             drain_ring(&mut consumer);
             processor.reset();
             last_epoch = epoch;
@@ -655,7 +715,20 @@ fn processing_thread(args: ProcessingThreadArgs) {
                 histogram.reset();
             }
 
-            let dropped = producer.push_partial_slice(&scratch_out).1.len();
+            let dropped = match &mut sink {
+                Sink::Wasapi(producer) => producer.push_partial_slice(&scratch_out).1.len(),
+                Sink::VirtualMic(output) => {
+                    if control.is_stopped()
+                        || control.is_muted()
+                        || control.is_capture_paused()
+                        || control.flush_epoch() != last_epoch
+                    {
+                        break;
+                    }
+                    output.write(&scratch_out, &control, &stats)?;
+                    0
+                }
+            };
             if dropped > 0 {
                 stats
                     .dropped_output
@@ -678,6 +751,7 @@ fn processing_thread(args: ProcessingThreadArgs) {
                 .fetch_add(scratch_out.len() as u64, Ordering::Relaxed);
         }
     }
+    Ok(())
 }
 
 struct RenderThreadArgs {
@@ -1300,7 +1374,21 @@ impl Engine {
             period_ms: config.period_ms,
         };
         let (capture_tx, capture_rx) = RingBuffer::<f32>::new(RING_CAPACITY);
-        let (process_tx, process_rx) = RingBuffer::<f32>::new(RING_CAPACITY);
+        let (sink, render) = match config.output {
+            Output::VirtualMic => {
+                if virtual_mic::is_microphone(&config.input.name) {
+                    bail!("Выберите физический микрофон на входе Sonvirel");
+                }
+                let output = native::NativeOutput::new(config.target_ms, config.mode)?;
+                stats.set_render_desc(format!("{} • 48 kHz mono PCM32", virtual_mic::NAME));
+                stats.render_online.store(true, Ordering::Release);
+                (Sink::VirtualMic(Box::new(output)), None)
+            }
+            Output::Wasapi(device) => {
+                let (tx, rx) = RingBuffer::new(RING_CAPACITY);
+                (Sink::Wasapi(tx), Some((device, rx)))
+            }
+        };
 
         let mut handles: Vec<(&'static str, JoinHandle<()>)> = Vec::new();
 
@@ -1336,31 +1424,41 @@ impl Engine {
                         events: event_tx.clone(),
                         wake: Arc::clone(&wake),
                         consumer: capture_rx,
-                        producer: process_tx,
+                        sink,
                     };
-                    move || processing_thread(args)
+                    let on_error = (Arc::clone(&control), Arc::clone(&stats), event_tx.clone());
+                    move || {
+                        if let Err(err) = processing_thread(args) {
+                            let (control, stats, events) = on_error;
+                            stats.render_online.store(false, Ordering::Release);
+                            send_event(&events, EventKind::Error, format!("{err:#}"));
+                            control.stop();
+                        }
+                    }
                 })
                 .context("не удалось запустить поток обработки")?,
         ));
 
-        handles.push((
-            "вывод",
-            thread::Builder::new()
-                .name("sonvirel-render".to_string())
-                .spawn({
-                    let args = RenderThreadArgs {
-                        device: config.output.clone(),
-                        tuning,
-                        mode: config.mode,
-                        control: Arc::clone(&control),
-                        stats: Arc::clone(&stats),
-                        events: event_tx.clone(),
-                        consumer: process_rx,
-                    };
-                    move || render_thread(args)
-                })
-                .context("не удалось запустить поток вывода")?,
-        ));
+        if let Some((device, process_rx)) = render {
+            handles.push((
+                "вывод",
+                thread::Builder::new()
+                    .name("sonvirel-render".to_string())
+                    .spawn({
+                        let args = RenderThreadArgs {
+                            device,
+                            tuning,
+                            mode: config.mode,
+                            control: Arc::clone(&control),
+                            stats: Arc::clone(&stats),
+                            events: event_tx.clone(),
+                            consumer: process_rx,
+                        };
+                        move || render_thread(args)
+                    })
+                    .context("не удалось запустить поток вывода")?,
+            ));
+        }
 
         Ok(Self {
             control,

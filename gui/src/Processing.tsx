@@ -4,7 +4,7 @@ import {
   Timer, Volume2,
 } from "lucide-react";
 import type { Device } from "./types";
-import { defaults, modes, type Engine, type Settings } from "./useEngine";
+import { defaults, maxQueueMs, modes, virtualMic, type Engine, type Settings } from "./useEngine";
 import { Actions, Button, Modal, Picker, Segments, signed, Slider, Switch, Tip } from "./ui";
 
 const channels = [
@@ -47,6 +47,11 @@ export const Processing = memo(function Processing({
   const empty = loading ? "Поиск устройств…" : running ? "Устройство отключено"
     : devices ? "Нет устройств" : "Нет данных";
   const channel = channels.find((item) => item.id === settings.channel)?.label;
+  const routeHint = settings.output === virtualMic.id
+    ? "После запуска выберите Sonvirel Virtual Microphone в Discord, Telegram или OBS. Windows может назначить его основным входом. Пауза сохраняет подключение, остановка отключает устройство."
+    : devices?.outputs.find((device) => device.id === settings.output)?.isCable
+      ? "В Discord, Telegram или OBS выберите CABLE Output как микрофон."
+      : "Обработанный звук поступит на выбранное устройство воспроизведения.";
   const reset = () => update(defaults);
 
   return (
@@ -54,7 +59,7 @@ export const Processing = memo(function Processing({
       <div className="routing">
         <div className="heading">
           <h2><Cable />Маршрут</h2>
-          <Tip text="В Discord, Telegram или OBS выберите CABLE Output как микрофон. Системные устройства по умолчанию не меняются.">
+          <Tip text={routeHint}>
             <span className="help" tabIndex={0}><CircleHelp /></span>
           </Tip>
           <Button className="icon end" label="Обновить устройства" shortcut="F5"
@@ -65,9 +70,9 @@ export const Processing = memo(function Processing({
         <Picker label="Вход" icon={<Mic />} options={options(devices?.inputs)}
           disabled={locked} value={settings.input} placeholder={empty}
           onChange={(input) => update({ input })} />
-        <Picker label="Выход" icon={<Volume2 />} options={options(devices?.outputs)}
+        <Picker label="Выход" icon={<Volume2 />} options={[virtualMic, ...options(devices?.outputs)]}
           disabled={locked} value={settings.output} placeholder={empty}
-          onChange={(output) => update({ output })} />
+          onChange={(output) => update({ output, targetMs: Math.min(settings.targetMs, maxQueueMs(output)) })} />
       </div>
       <Actions items={[{ icon: <RotateCcw />, label: "Сбросить обработку", onClick: reset, disabled }]}>
         <section className="adjustments">
@@ -155,7 +160,7 @@ export function AudioSettings({ open, onClose, settings, update, disabled }: {
             periodEnabled: true, targetMs: id === "low" ? 5 : 37, periodMs: id === "low" ? 1 : 10,
           })} />
         <p className="hint">Драйвер выбирает доступный период. Очередь растёт автоматически, если звук не успевает поступать. При треске выберите «С запасом».</p>
-        <NumberField label="Минимум очереди" min={5} max={300} value={targetMs} disabled={disabled}
+        <NumberField label="Минимум очереди" min={5} max={maxQueueMs(settings.output)} value={targetMs} disabled={disabled}
           onChange={(value) => update({ targetMs: value })} />
         <div className="row">
           Запросить период

@@ -5,6 +5,8 @@ import { api } from "./api";
 import type { Devices, EngineSnapshot, LogEntry, LogEvent, StartRequest, Voice, VoicePanel } from "./types";
 
 export const flat: Voice = { eq: Array(10).fill(0), pitch: 0, robot: false };
+export const virtualMic = { id: "sonvirel", label: "Sonvirel Virtual Microphone" };
+export const maxQueueMs = (output: string) => output === virtualMic.id ? 70 : 300;
 export const defaults = {
   cleanup: 1,
   warmth: 0.32,
@@ -25,7 +27,7 @@ export type Settings = Omit<StartRequest, "voice" | "periodMs"> & {
 };
 
 const initial: Settings = {
-  ...defaults, input: "", output: "", mode: "filters", channel: "mix",
+  ...defaults, input: "", output: virtualMic.id, mode: "filters", channel: "mix",
   targetMs: 5, periodMs: 1, periodEnabled: true, force: false,
 };
 
@@ -67,15 +69,17 @@ export function useEngine() {
     const data = await api.listDevices();
     setDevices(data);
     if (keepRoute) return;
-    const cable = data.outputs.find((item) => item.isPrimaryCable)
-      ?? data.outputs.find((item) => item.isCable);
-    setSettings((current) => ({
-      ...current,
-      input: data.inputs.find((item) => item.id === current.input)?.id
-        ?? data.inputs.find((item) => item.id === data.defaultInput)?.id ?? data.inputs[0]?.id ?? "",
-      output: data.outputs.find((item) => item.id === current.output)?.id
-        ?? cable?.id ?? data.outputs.find((item) => item.id === data.defaultOutput)?.id ?? data.outputs[0]?.id ?? "",
-    }));
+    const physical = data.inputs.filter((item) => !item.isLoopback);
+    setSettings((current) => {
+      const output = data.outputs.find((item) => item.id === current.output)?.id ?? virtualMic.id;
+      return {
+        ...current,
+        input: data.inputs.find((item) => item.id === current.input)?.id
+          ?? physical.find((item) => item.id === data.defaultInput)?.id ?? physical[0]?.id ?? "",
+        output,
+        targetMs: Math.min(current.targetMs, maxQueueMs(output)),
+      };
+    });
   }, []);
 
   useEffect(() => {
@@ -116,8 +120,10 @@ export function useEngine() {
 
   const running = !!snapshot?.running;
   const busy = pending !== null;
+  const native = settings.output === virtualMic.id;
+  const driverError = native ? devices?.virtualMicError : null;
   const canStart = !!devices?.inputs.some((d) => d.id === settings.input)
-    && !!devices.outputs.some((d) => d.id === settings.output);
+    && (native ? !driverError : devices.outputs.some((d) => d.id === settings.output));
   const raw = settings.mode === "raw";
 
   const perform = useCallback(async (action: string, task: () => Promise<void>) => {
@@ -192,7 +198,7 @@ export function useEngine() {
   }, [busy, raw, running, report]);
 
   return {
-    settings, update, snapshot, running, busy, pending, canStart, devices, refresh,
+    settings, update, snapshot, running, busy, pending, canStart, devices, refresh, driverError,
     toggleEngine, toggleMute, togglePause, voice, panel, bypass, raw, changeVoice,
     logs, setLogs, error, setError, report,
   };

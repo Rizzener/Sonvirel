@@ -3,4 +3,5 @@
 pub mod com;
 pub mod endpoint;
 pub mod stream;
+pub mod virtual_mic;
 pub mod wave;

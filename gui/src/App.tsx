@@ -44,11 +44,9 @@ export default function App() {
     return () => window.removeEventListener("keydown", shortcuts);
   }, []);
 
-  const missing = devices && (!devices.inputs.length || !devices.outputs.length);
-  const warning = missing ? "Подключите устройства записи и воспроизведения, затем обновите список."
-    : settings.force ? "Разрешён небезопасный маршрут. Возможна обратная связь."
-    : devices && !devices.hasCable ? "VB-CABLE не найден. Установите драйвер с vb-audio.com/Cable, перезагрузите компьютер и обновите список."
-    : null;
+  const missing = devices && !devices.inputs.length;
+  const warning = missing ? "Подключите микрофон и обновите список устройств."
+    : engine.driverError || (settings.force ? "Разрешён небезопасный маршрут. Возможна обратная связь." : null);
 
   return (
     <Tooltip.Provider delay={480}>
@@ -61,7 +59,7 @@ export default function App() {
             <span>{error || warning}</span>
             {error ? (
               <Button className="icon end" label="Закрыть сообщение" onClick={() => engine.setError(null)}><X /></Button>
-            ) : settings.force && !missing ? (
+            ) : settings.force && !missing && !engine.driverError ? (
               <Button className="end" onClick={() => setDialog("settings")}>Настройки</Button>
             ) : (
               <Button className="end" disabled={busy} onClick={engine.refresh}>Обновить</Button>
