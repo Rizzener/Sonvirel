@@ -3,16 +3,14 @@ export type Device = {
   name: string;
   isDefault: boolean;
   isCable: boolean;
-  isPrimaryCable: boolean;
   isLoopback: boolean;
 };
 
 export type Devices = {
   inputs: Device[];
   outputs: Device[];
-  hasCable: boolean;
+  virtualMicError: string | null;
   defaultInput: string | null;
-  defaultOutput: string | null;
 };
 
 export type EngineSnapshot = {

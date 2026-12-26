@@ -1,0 +1,13 @@
+.OPTION EXPLICIT
+.Set Cabinet=ON
+.Set Compress=ON
+.Set CompressionType=MSZIP
+.Set CabinetNameTemplate=SonvirelMic.cab
+.Set DiskDirectoryTemplate=.
+.Set MaxDiskSize=0
+.Set MaxCabinetSize=0
+.Set DestinationDir=SonvirelMic
+package\SonvirelMic.inf
+package\SonvirelMic.sys
+package\SonvirelMic.cat
+SonvirelMic.pdb

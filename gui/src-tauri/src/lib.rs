@@ -10,9 +10,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sonvirel::audio::com::ComGuard;
 use sonvirel::audio::endpoint::{self, DeviceInfo, Flow};
+use sonvirel::audio::virtual_mic;
 use sonvirel::audio::wave::ChannelMode;
 use sonvirel::dsp::{BANDS, Mode, Parameters, Preset, Voice};
-use sonvirel::pipeline::{Engine, EngineSnapshot, EventKind, RunConfig};
+use sonvirel::pipeline::{Engine, EngineSnapshot, EventKind, Output, RunConfig};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
@@ -27,7 +28,6 @@ struct DeviceDto {
     name: String,
     is_default: bool,
     is_cable: bool,
-    is_primary_cable: bool,
     is_loopback: bool,
 }
 
@@ -36,9 +36,8 @@ struct DeviceDto {
 struct DevicesDto {
     inputs: Vec<DeviceDto>,
     outputs: Vec<DeviceDto>,
-    has_cable: bool,
+    virtual_mic_error: Option<String>,
     default_input: Option<String>,
-    default_output: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -146,7 +145,8 @@ fn describe(error: anyhow::Error) -> String {
 
 fn looks_like_loopback(name: &str) -> bool {
     let lower = name.to_lowercase();
-    endpoint::is_virtual_cable_input(name)
+    virtual_mic::is_microphone(name)
+        || endpoint::is_virtual_cable_input(name)
         || lower.contains("stereo mix")
         || lower.contains("what u hear")
         || lower.contains("loopback")
@@ -155,7 +155,6 @@ fn looks_like_loopback(name: &str) -> bool {
 fn to_dto(device: DeviceInfo, capture: bool) -> DeviceDto {
     DeviceDto {
         is_cable: !capture && endpoint::is_virtual_cable_output(&device.name),
-        is_primary_cable: !capture && endpoint::is_primary_cable_output(&device.name),
         is_loopback: capture && looks_like_loopback(&device.name),
         id: device.id,
         name: device.name,
@@ -168,16 +167,9 @@ fn list_devices() -> Result<DevicesDto, String> {
     let _com = ComGuard::init_mta().map_err(describe)?;
     let inputs = endpoint::list_devices(Flow::Capture).map_err(describe)?;
     let outputs = endpoint::list_devices(Flow::Render).map_err(describe)?;
-    let has_cable = outputs
-        .iter()
-        .any(|device| endpoint::is_virtual_cable_output(&device.name));
     let default_input = endpoint::default_device(Flow::Capture)
         .ok()
         .map(|device| device.id);
-    let default_output = endpoint::default_device(Flow::Render)
-        .ok()
-        .map(|device| device.id);
-
     Ok(DevicesDto {
         inputs: inputs
             .into_iter()
@@ -187,9 +179,8 @@ fn list_devices() -> Result<DevicesDto, String> {
             .into_iter()
             .map(|device| to_dto(device, false))
             .collect(),
-        has_cable,
+        virtual_mic_error: virtual_mic::probe().err().map(describe),
         default_input,
-        default_output,
     })
 }
 
@@ -197,7 +188,7 @@ fn list_devices() -> Result<DevicesDto, String> {
 fn start_engine(state: State<'_, EngineState>, request: StartRequest) -> Result<StatsDto, String> {
     let _com = ComGuard::init_mta().map_err(describe)?;
     let input = endpoint::resolve(Flow::Capture, &request.input).map_err(describe)?;
-    let output = endpoint::resolve(Flow::Render, &request.output).map_err(describe)?;
+    let output = Output::resolve(&request.output, request.force).map_err(describe)?;
 
     if looks_like_loopback(&input.name) && !request.force {
         return Err(format!(
@@ -206,14 +197,6 @@ fn start_engine(state: State<'_, EngineState>, request: StartRequest) -> Result<
             input.name
         ));
     }
-    if !endpoint::is_virtual_cable_output(&output.name) && !request.force {
-        return Err(format!(
-            "Выход «{}» не является CABLE Input. Чтобы не отправить микрофон в колонки, \
-             выберите виртуальный кабель или включите «Небезопасный маршрут».",
-            output.name
-        ));
-    }
-
     let mode = match request.mode.as_str() {
         "raw" => Mode::Raw,
         "filters" => Mode::Filters,
@@ -240,6 +223,9 @@ fn start_engine(state: State<'_, EngineState>, request: StartRequest) -> Result<
         .engine
         .lock()
         .map_err(|_| "Состояние движка заблокировано".to_string())?;
+    if let Some(mut stopped) = guard.take_if(|e| e.control.is_stopped()) {
+        stopped.join().map_err(describe)?;
+    }
     if guard.is_some() {
         return Err("Обработка уже запущена".to_string());
     }
@@ -435,11 +421,11 @@ pub fn run() {
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 let state = app.state::<EngineState>();
-                if let Ok(mut guard) = state.engine.lock() {
-                    if let Some(mut engine) = guard.take() {
-                        engine.stop();
-                        let _ = engine.join();
-                    }
+                if let Ok(mut guard) = state.engine.lock()
+                    && let Some(mut engine) = guard.take()
+                {
+                    engine.stop();
+                    let _ = engine.join();
                 }
             }
         });

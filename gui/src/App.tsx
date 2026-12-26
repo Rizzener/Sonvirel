@@ -125,7 +125,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
 
   const [inputId, setInputId] = useState("");
-  const [outputId, setOutputId] = useState("");
+  const [outputId, setOutputId] = useState("sonvirel");
   const [mode, setMode] = useState<string>("filters");
   const [voice, setVoice] = useState<Voice>(flat);
   const [bypass, setBypass] = useState(false);
@@ -159,13 +159,14 @@ export default function App() {
     try {
       const data = await api.listDevices();
       setDevices(data);
-      setInputId((current) => current || data.defaultInput || data.inputs[0]?.id || "");
-      const cable =
-        data.outputs.find((device) => device.isPrimaryCable) ??
-        data.outputs.find((device) => device.isCable);
-      setOutputId(
-        (current) =>
-          current || cable?.id || data.defaultOutput || data.outputs[0]?.id || "",
+      const physical = data.inputs.filter((device) => !device.isLoopback);
+      setInputId((current) =>
+        data.inputs.find((device) => device.id === current)?.id ??
+        physical.find((device) => device.id === data.defaultInput)?.id ??
+        physical[0]?.id ?? "",
+      );
+      setOutputId((current) =>
+        data.outputs.some((device) => device.id === current) ? current : "sonvirel",
       );
     } catch (reason) {
       setError(errorText(reason));
@@ -224,7 +225,8 @@ export default function App() {
   const running = snapshot?.running ?? false;
   const muted = snapshot?.muted ?? false;
   const paused = snapshot?.capturePaused ?? false;
-  const cableMissing = devices ? !devices.hasCable : false;
+  const native = outputId === "sonvirel";
+  const driverError = native ? devices?.virtualMicError : null;
 
   const perform = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -323,7 +325,7 @@ export default function App() {
           <div className="logo">S</div>
           <div>
             <h1>Sonvirel</h1>
-            <p>микрофон → обработка → виртуальный кабель</p>
+            <p>микрофон → обработка → выход</p>
           </div>
         </div>
         <div className={`status ${statusClass}`}>
@@ -335,10 +337,9 @@ export default function App() {
         </div>
       </header>
 
-      {cableMissing && (
+      {driverError && (
         <div className="notice warn">
-          VB-CABLE не найден. Установите драйвер с vb-audio.com/Cable, перезагрузитесь и
-          обновите список устройств. Без него выбрать CABLE Input не получится.
+          {driverError}
         </div>
       )}
 
@@ -355,7 +356,7 @@ export default function App() {
         <button
           type="button"
           className={`btn primary${running ? " danger" : ""}`}
-          disabled={busy || (!running && (!inputId || !outputId))}
+          disabled={busy || (!running && (!inputId || !outputId || !!driverError))}
           onClick={() => void (running ? stop() : start())}
         >
           {running ? "Остановить" : "Запустить"}
@@ -411,8 +412,12 @@ export default function App() {
             <select
               value={outputId}
               disabled={running || busy}
-              onChange={(event) => setOutputId(event.target.value)}
+              onChange={(event) => {
+                setOutputId(event.target.value);
+                if (event.target.value === "sonvirel") setTargetMs((value) => Math.min(value, 70));
+              }}
             >
+              <option value="sonvirel">Sonvirel Virtual Microphone</option>
               {devices?.outputs.map((device) => (
                 <option key={device.id} value={device.id}>
                   {device.name}
@@ -423,7 +428,10 @@ export default function App() {
             </select>
           </label>
           <p className="hint">
-            В Discord / Telegram / OBS выберите микрофон <b>CABLE Output</b>. Системные
+            {native ? "В Discord / Telegram / OBS выберите Sonvirel Virtual Microphone. " :
+              devices?.outputs.find((device) => device.id === outputId)?.isCable
+                ? "В Discord / Telegram / OBS выберите CABLE Output. " : ""}
+            Системные
             устройства по умолчанию Sonvirel не меняет.
           </p>
 
@@ -518,7 +526,7 @@ export default function App() {
                 <input
                   type="number"
                   min={5}
-                  max={300}
+                  max={native ? 70 : 300}
                   value={targetMs}
                   disabled={running || busy}
                   onChange={(event) => setTargetMs(Number(event.target.value))}
@@ -569,7 +577,7 @@ export default function App() {
               <span>
                 Небезопасный маршрут
                 <small>
-                  Разрешить вывод не на CABLE Input и вход с устройства петли. Возможна
+                  Разрешить вывод на колонки и вход с устройства петли. Возможна
                   обратная связь.
                 </small>
               </span>

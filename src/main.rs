@@ -6,9 +6,10 @@ use windows::Win32::System::Console::{SetConsoleCP, SetConsoleOutputCP};
 
 use sonvirel::audio::com::ComGuard;
 use sonvirel::audio::endpoint::{self, Flow};
+use sonvirel::audio::virtual_mic;
 use sonvirel::audio::wave::ChannelMode;
 use sonvirel::dsp::{Mode, Parameters, Preset, Voice};
-use sonvirel::pipeline::RunConfig;
+use sonvirel::pipeline::{Output, RunConfig};
 use sonvirel::{pipeline, probe, record};
 
 #[derive(clap::Args)]
@@ -105,7 +106,7 @@ enum Command {
         #[arg(long)]
         capture: bool,
     },
-    /// Проверить устройства, форматы и наличие виртуального кабеля.
+    /// Проверить устройства, форматы и связь с Sonvirel Virtual Microphone.
     Doctor,
     /// Кратко показать выбранные устройства и их форматы.
     Inspect {
@@ -169,8 +170,8 @@ enum Command {
         /// Вход: default, индекс из `devices`, часть имени или endpoint ID.
         #[arg(long, default_value = "default")]
         input: String,
-        /// Выход: default, индекс из `devices`, часть имени или endpoint ID.
-        #[arg(long, default_value = "default")]
+        /// Выход sonvirel или явный выбор устройства WASAPI.
+        #[arg(long, default_value = "sonvirel")]
         output: String,
         /// Режим обработки.
         #[arg(long, value_enum, default_value = "filters")]
@@ -387,31 +388,9 @@ fn doctor() -> Result<()> {
         Err(error) => println!("Выход по умолчанию: недоступен ({error})"),
     }
 
-    let cables: Vec<_> = outputs
-        .iter()
-        .filter(|d| endpoint::is_virtual_cable_output(&d.name))
-        .collect();
-    if cables.is_empty() {
-        println!(
-            "\n[!] CABLE Input не найден. Для прототипа установите VB-CABLE отдельно:\n    https://vb-audio.com/Cable/"
-        );
-    } else {
-        println!("\nНайден виртуальный кабель:");
-        for cable in &cables {
-            println!("  — {} ({})", cable.name, cable.id);
-        }
-        match inputs
-            .iter()
-            .find(|device| endpoint::is_virtual_cable_input(&device.name))
-        {
-            Some(device) => println!("  — {} (его выбирают приложения как микрофон)", device.name),
-            None => println!(
-                "  [!] CABLE Output со стороны записи не найден — переустановите VB-CABLE."
-            ),
-        }
-        println!(
-            "\nДля работы: --output \"CABLE Input\", а в приложении выберите микрофон\n«CABLE Output (VB-Audio Virtual Cable)»."
-        );
+    match virtual_mic::probe() {
+        Ok(()) => println!("[OK] {} доступен", virtual_mic::NAME),
+        Err(error) => println!("[!] {error:#}"),
     }
 
     let loop_risks: Vec<_> = inputs
@@ -438,7 +417,8 @@ fn doctor() -> Result<()> {
 
 fn looks_like_loopback(name: &str) -> bool {
     let lower = name.to_lowercase();
-    endpoint::is_virtual_cable_input(name)
+    virtual_mic::is_microphone(name)
+        || endpoint::is_virtual_cable_input(name)
         || lower.contains("stereo mix")
         || lower.contains("what u hear")
         || lower.contains("loopback")
@@ -446,7 +426,7 @@ fn looks_like_loopback(name: &str) -> bool {
 
 fn run_live(input: LiveOptions) -> Result<()> {
     let input_device = endpoint::resolve(Flow::Capture, &input.input)?;
-    let output_device = endpoint::resolve(Flow::Render, &input.output)?;
+    let output_device = Output::resolve(&input.output, input.force)?;
 
     if looks_like_loopback(&input_device.name) && !input.force {
         bail!(
@@ -455,21 +435,6 @@ fn run_live(input: LiveOptions) -> Result<()> {
             input_device.name
         );
     }
-    if !endpoint::is_virtual_cable_output(&output_device.name) {
-        if !input.force {
-            bail!(
-                "«{}» не похоже на CABLE Input. Чтобы не отправить микрофон в колонки, \
-                 укажите виртуальный кабель (--output \"CABLE Input\") или добавьте --force, \
-                 если уверены в маршрутизации.",
-                output_device.name
-            );
-        }
-        println!(
-            "[!] Выход «{}» не является виртуальным кабелем — включён режим --force.",
-            output_device.name
-        );
-    }
-
     if input.mode == Mode::Rnnoise && !cfg!(feature = "rnnoise") {
         bail!("RNNoise недоступен: программа собрана без feature rnnoise");
     }
@@ -521,7 +486,13 @@ fn run_live(input: LiveOptions) -> Result<()> {
             .map(|p| format!(", запрошен период {p} мс"))
             .unwrap_or_default()
     );
-    println!("\nВ Discord/Telegram/OBS выберите микрофон «CABLE Output (VB-Audio Virtual Cable)».");
+    match &output_device {
+        Output::VirtualMic => println!("В Discord/Telegram/OBS выберите «{}».", virtual_mic::NAME),
+        Output::Wasapi(d) if endpoint::is_virtual_cable_output(&d.name) => {
+            println!("В Discord/Telegram/OBS выберите CABLE Output.")
+        }
+        _ => eprintln!("Внимание! Обработанный звук поступит на устройство воспроизведения."),
+    }
     println!("Управление: m — звук, p — захват, q — выход (Enter после команды).");
     if input.hotkeys {
         println!("Глобальные клавиши: назначаю, фактические комбинации появятся в логе.\n");
@@ -557,6 +528,7 @@ mod tests {
     #[test]
     fn live_defaults_request_a_short_period_and_adaptive_queue() {
         let Command::Run {
+            output,
             target_ms,
             period_ms,
             ..
@@ -564,6 +536,10 @@ mod tests {
         else {
             unreachable!();
         };
+        assert!(matches!(
+            Output::resolve(&output, false).unwrap(),
+            Output::VirtualMic
+        ));
         assert_eq!((target_ms, period_ms), (5.0, Some(1)));
     }
 
