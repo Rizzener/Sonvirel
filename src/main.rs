@@ -532,6 +532,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn run_and_record_reject_invalid_voice_overrides() {
+        for command in ["run", "record"] {
+            for option in [
+                "--eq=1,2,3",
+                "--eq=0,0,0,0,0,0,0,0,0,13",
+                "--eq=0,0,0,0,0,0,0,0,0,NaN",
+                "--pitch=-13",
+                "--pitch=13",
+            ] {
+                let cli = Cli::try_parse_from(["sonvirel", command, option]).unwrap();
+                let voice = match cli.command {
+                    Command::Run { voice, .. } | Command::Record { voice, .. } => voice,
+                    _ => unreachable!(),
+                };
+                assert!(voice.settings().is_err(), "{command} {option}");
+            }
+        }
+    }
+
+    #[test]
     fn live_defaults_request_a_short_period_and_adaptive_queue() {
         let Command::Run {
             output,

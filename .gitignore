@@ -1,8 +1,38 @@
-/target
-*.pdb
-*.wav
+# Rust and Tauri build outputs
+/target/
+/gui/src-tauri/target/
+/gui/src-tauri/gen/
 /Sonvirel.exe
-/gui/node_modules
-/gui/dist
-/gui/src-tauri/target
-/gui/src-tauri/gen
+*.pdb
+
+# Frontend dependencies, bundles and local caches
+/gui/node_modules/
+/gui/dist/
+/gui/.vite/
+*.tsbuildinfo
+npm-debug.log*
+
+# Generated icon sets outside the Windows desktop build
+/gui/src-tauri/icons/android/
+/gui/src-tauri/icons/ios/
+/gui/src-tauri/icons/Square*Logo.png
+/gui/src-tauri/icons/StoreLogo.png
+
+# Local recordings and diagnostics
+*.wav
+*.log
+*.dmp
+/recordings/
+
+# Local settings and editor state
+.env
+.env.*
+!.env.example
+/.idea/
+/.vs/
+*.user
+*.suo
+*.swp
+.DS_Store
+Thumbs.db
+Desktop.ini

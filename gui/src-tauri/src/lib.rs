@@ -433,3 +433,57 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(name: &str, capture: bool) -> DeviceDto {
+        to_dto(
+            DeviceInfo {
+                id: "endpoint".into(),
+                name: name.into(),
+                is_default: true,
+            },
+            capture,
+        )
+    }
+
+    #[test]
+    fn default_virtual_inputs_are_flagged_as_loopbacks() {
+        for name in [
+            virtual_mic::NAME,
+            "CABLE Output (VB-Audio Virtual Cable)",
+            "Stereo Mix",
+            "What U Hear",
+            "USB Loopback",
+        ] {
+            let input = device(name, true);
+            assert!(input.is_loopback, "{name}");
+            assert!(!input.is_cable, "{name}");
+        }
+        assert!(!device("Microphone (USB Audio)", true).is_loopback);
+    }
+
+    #[test]
+    fn frontend_receives_cable_flags_in_camel_case() {
+        let output = device("CABLE Input (VB-Audio Virtual Cable)", false);
+        let json = serde_json::to_value(output).unwrap();
+        assert_eq!(json["isCable"], true);
+        assert_eq!(json["isLoopback"], false);
+        assert_eq!(json["isDefault"], true);
+        assert!(!device("Headphones", false).is_cable);
+    }
+
+    #[test]
+    fn voice_panel_presets_are_valid_engine_settings() {
+        let panel = voice_panel();
+        assert!(panel.bands.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(!panel.presets.is_empty());
+        for (name, preset) in panel.presets {
+            let voice = Voice::from(preset);
+            assert!(voice.validate().is_ok(), "{name}");
+            assert_eq!(voice.eq.len(), panel.bands.len());
+        }
+    }
+}
