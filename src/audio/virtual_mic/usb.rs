@@ -1,10 +1,10 @@
 //! Full-speed USB Audio Class 1.0, capture only. One fixed 48 kHz clock.
 use super::NAME;
 
-// Private development ID only. NOT unique. Obtain a PID before distribution.
-// https://pid.codes/1209/0001/
-pub(super) const VID: u16 = 0x1209;
-pub(super) const PID: u16 = 0x0001;
+// Local software emulation only. FFFF:5356 ("SV") is not a registered USB
+// identity and must not be used for hardware or for vendor-specific binding.
+pub(super) const VID: u16 = 0xffff;
+pub(super) const PID: u16 = 0x5356;
 pub(super) const FRAMES: usize = 48;
 pub(super) const BYTES: usize = FRAMES * 4;
 const RATE: [u8; 3] = [0x80, 0xbb, 0];

@@ -47,6 +47,13 @@ jobs:
         run: cargo build --locked --release --bin sonvirel
       - name: Embed the frontend and build the desktop app
         run: cargo build --locked --release --manifest-path gui/src-tauri/Cargo.toml --features tauri/custom-protocol
+      - name: Verify the full USB/IP installer is embedded
+        shell: node {0}
+        run: |
+          const fs = require("node:fs");
+          const app = fs.readFileSync("gui/src-tauri/target/release/Sonvirel.exe");
+          const setup = fs.readFileSync("gui/src-tauri/target/USBip-0.9.8.1-x64.exe");
+          if (!setup.length || !app.includes(setup)) throw Error("Missing USB/IP installer");
       - name: Package executables and SHA-256 checksums
         run: ./.github/scripts/package.ps1
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -75,6 +82,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          notes=()
+          if [[ "$GITHUB_REF_NAME" == v0.1.0 ]]; then
+            notes=(--notes "Первый выпуск Sonvirel для Windows 10 и 11 x64. В приложении доступны фильтры, RNNoise, эквалайзер и виртуальный микрофон.
+
+          **Sonvirel.exe** содержит установщик usbip-win2 0.9.8.1 x64. Выберите физический микрофон, оставьте выход Sonvirel Virtual Microphone и нажмите «Запустить». При первой установке подтвердите запрос администратора. USB-устройства могут ненадолго отключиться. Если потребуется, перезагрузите Windows.
+
+          **sonvirel-cli.exe** использует установленный USB/IP. В **SHA256SUMS.txt** указаны контрольные суммы обоих файлов.
+
+          При переходе с тестовых сборок заново выберите виртуальный микрофон в приложении для звонков. [Руководство](https://github.com/Rizzener/Sonvirel/blob/v0.1.0/README.md)")
+          fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --title "Sonvirel $GITHUB_REF_NAME" --generate-notes \
+            --verify-tag --title "Sonvirel $GITHUB_REF_NAME" --generate-notes "${notes[@]}" \
             Sonvirel.exe sonvirel-cli.exe SHA256SUMS.txt

@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn usbip_import_matches_the_enumerated_usb_device() -> Result<()> {
+    use std::io::{Read, Write};
+
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let mut client = TcpStream::connect(listener.local_addr()?)?;
+    let (mut server, _) = listener.accept()?;
+    server.set_read_timeout(Some(Duration::from_secs(2)))?;
+    client.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut request = [0; 40];
+    request[..8].copy_from_slice(&[1, 17, 128, 3, 0, 0, 0, 0]);
+    request[8..11].copy_from_slice(b"1-1");
+    client.write_all(&request)?;
+    protocol::import(&mut server, "1-1")?;
+    let mut reply = [0; 320];
+    client.read_exact(&mut reply)?;
+
+    let descriptor = usb::Device::default()
+        .control(&[0x80, 6, 0, 1, 0, 0, 18, 0], &[])
+        .unwrap();
+    assert_eq!(&reply[308..312], &[0xff, 0xff, 0x53, 0x56]);
+    assert_eq!(
+        &reply[308..312],
+        &[descriptor[9], descriptor[8], descriptor[11], descriptor[10]]
+    );
+    Ok(())
+}
+
+#[test]
 fn pcm32_preserves_voice_range_and_saturates() {
     for x in [-1.0, -0.003, 0.0, 0.125, 0.875, 1.0] {
         assert_eq!(pcm32(x) as f32 / 2147483648.0, x);
