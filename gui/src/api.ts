@@ -20,6 +20,7 @@ export const api = {
   voicePanel: () => call<VoicePanel>("voice_panel"),
   setVoice: (voice: Voice) => call<void>("set_voice", { voice }),
   listDevices: () => call<Devices>("list_devices"),
+  installUsbip: () => call<void>("install_usbip"),
   start: (request: StartRequest) => call<EngineSnapshot>("start_engine", { request }),
   stop: () => call<void>("stop_engine"),
   setMuted: (muted: boolean) => call<EngineSnapshot>("set_muted", { muted }),

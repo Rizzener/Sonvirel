@@ -121,9 +121,13 @@ export function useEngine() {
   const running = !!snapshot?.running;
   const busy = pending !== null;
   const native = settings.output === virtualMic.id;
-  const driverError = native ? devices?.virtualMicError : null;
+  const needsUsbip = native && devices?.usbipMissing;
+  const driverError = needsUsbip
+    ? pending === "start" ? "Установка USB/IP… Подтвердите запрос Windows."
+      : "При запуске установится USB/IP. Возможны отключение USB и перезагрузка Windows вручную."
+    : native ? devices?.virtualMicError : null;
   const canStart = !!devices?.inputs.some((d) => d.id === settings.input)
-    && (native ? !driverError : devices.outputs.some((d) => d.id === settings.output));
+    && (native ? !!needsUsbip || !driverError : devices.outputs.some((d) => d.id === settings.output));
   const raw = settings.mode === "raw";
 
   const perform = useCallback(async (action: string, task: () => Promise<void>) => {
@@ -160,6 +164,13 @@ export function useEngine() {
     }
     if (!canStart) return;
     return perform("start", async () => {
+      if (needsUsbip) {
+        try {
+          await api.installUsbip();
+        } finally {
+          await loadDevices();
+        }
+      }
       const { periodEnabled, periodMs, ...params } = settings;
       const current = await api.start({
         ...params, periodMs: periodEnabled ? periodMs : null, voice: bypass ? flat : voice,

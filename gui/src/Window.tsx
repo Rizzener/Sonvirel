@@ -1,3 +1,4 @@
+import usbipLicense from "./USBip-LICENSE.txt?raw";
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
@@ -108,6 +109,10 @@ export function Shortcuts({ open, onClose }: { open: boolean; onClose: () => voi
         ))}
       </div>
       <p className="hint">Клавиши работают в окне Sonvirel. Двойной щелчок по регулятору сбрасывает его значение.</p>
+      <details className="hint">
+        <summary>Лицензия usbip-win2 0.9.8.1</summary>
+        <div style={{ whiteSpace: "pre-wrap", maxHeight: 160, overflowY: "auto" }}>{usbipLicense}</div>
+      </details>
     </Modal>
   );
 }
